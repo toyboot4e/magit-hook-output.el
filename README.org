@@ -1,1 +1,43 @@
 * magit-hook-output.el
+
+Show the output of a commit's hooks, such as pre-commit's, in the buffer =*magit-hook-output*= while they run.  The
+window closes as the message buffer opens, and stays when the commit fails.
+
+The output is drawn as a terminal would, and the hook manager is detected from the repository's hook configuration.
+Through a pipe, [[https://github.com/jdx/hk][hk]] prints a line for each change of a step, which the buffer folds back
+into a row for each step.
+
+** Install
+
+#+begin_src emacs-lisp
+(use-package magit-hook-output
+  :vc (:url "https://github.com/toyboot4e/magit-hook-output.el")
+  :after magit
+  :config
+  (advice-add 'magit-run-git-with-editor :filter-return
+              (lambda (process)
+                (when (processp process)
+                  (magit-hook-output-watch process))
+                process)))
+#+end_src
+
+=:vc= needs Emacs 30; on Emacs 29, run =M-x package-vc-install= with the URL instead.
+
+** Try it
+
+In a terminal, without touching your configuration, make a repository whose pre-commit hook takes a few seconds:
+
+#+begin_src sh
+repo=$(mktemp -d) && git -C "$repo" init -q && touch "$repo/a" && git -C "$repo" add a &&
+printf '#!/bin/sh\nfor i in 1 2 3; do echo "check $i"; sleep 1; done\n' > "$repo/.git/hooks/pre-commit" &&
+chmod +x "$repo/.git/hooks/pre-commit" &&
+emacs -Q -nw --init-directory "$(mktemp -d)" --eval "(progn
+  (package-vc-install \"https://github.com/toyboot4e/magit-hook-output.el\")
+  (package-refresh-contents)
+  (package-install 'magit)
+  (advice-add 'magit-run-git-with-editor :filter-return
+              (lambda (p) (when (processp p) (magit-hook-output-watch p)) p))
+  (magit-status \"$repo\"))"
+#+end_src
+
+Press =c c=: the hook's output shows at the bottom until the message buffer opens.

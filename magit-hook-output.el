@@ -9,9 +9,9 @@
 
 ;;; Commentary:
 
-;; `magit-hook-output-watch' shows the output that the hooks of a running commit print, such as pre-commit's, in the
-;; buffer *magit-hook-output* while they run.  Its window closes as the message buffer opens, and stays when the commit
-;; fails.
+;; `magit-hook-output-watch' shows the output that the hooks of a running commit print, such as pre-commit's, while they
+;; run: in a band across the frame with posframe, or else in a window.  It closes as the message buffer opens, and stays
+;; when the commit fails, the band until the next key.  The output stays in the buffer *magit-hook-output*.
 ;;
 ;; The output is drawn as a terminal would, so that a hook manager that redraws its progress in place on a terminal
 ;; shows that way.  Through a pipe, which Magit may use, a hook manager prints a line for each change instead:
@@ -29,7 +29,12 @@
 
 (require 'ansi-color)
 (require 'cl-lib)
+(require 'color)
 (require 'subr-x)
+
+(declare-function posframe-show "posframe")
+(declare-function posframe-hide "posframe")
+(declare-function posframe-workable-p "posframe")
 
 (defgroup magit-hook-output nil
   "Show the output of commit hooks in a buffer."
@@ -45,6 +50,18 @@ Each is (NAME :regexp REGEXP [:fold FUNCTION]).  FUNCTION takes the rows of outp
 the manager shows them on a terminal.  The hook commands are those that git's configuration names (hook.<name>.command)
 and the pre-commit script of the hooks directory."
   :type '(alist :key-type symbol :value-type plist))
+
+(defcustom magit-hook-output-display 'posframe
+  "Where the output shows while the hooks run.
+`posframe' shows it as a band across the frame, `magit-hook-output-top' down, which needs the posframe package;
+without it, or with `window', it shows in a window, as `magit-hook-output-display-action' displays it.  Either way
+the output stays in the buffer `magit-hook-output-buffer'."
+  :type '(choice (const :tag "Band across the frame" posframe)
+                 (const :tag "Window" window)))
+
+(defcustom magit-hook-output-top 0.25
+  "How far down the frame the band starts, as a fraction of its height."
+  :type 'number)
 
 (defcustom magit-hook-output-display-action
   '((display-buffer-reuse-window display-buffer-at-bottom)
@@ -70,6 +87,11 @@ and the pre-commit script of the hooks directory."
   "Face of a step that runs.")
 
 (defconst magit-hook-output-buffer "*magit-hook-output*")
+
+(defconst magit-hook-output--band-buffer " *magit-hook-output-band*")
+
+(defvar magit-hook-output--width 0
+  "The widest row of the band so far: the indent follows it, so that rows don't shift sideways.")
 
 (defvar magit-hook-output--rows nil
   "The rows the running commit's hooks have finished drawing, the last first.")
@@ -114,7 +136,8 @@ and the pre-commit script of the hooks directory."
   "Show the output of PROCESS, a commit, in a buffer until its message buffer opens."
   (process-put process 'magit-hook-output t)
   (setq magit-hook-output--rows nil magit-hook-output--line "" magit-hook-output--pending ""
-        magit-hook-output--sync nil magit-hook-output--manager (magit-hook-output--detect))
+        magit-hook-output--sync nil magit-hook-output--width 0
+        magit-hook-output--manager (magit-hook-output--detect))
   (let ((dir default-directory))
     (with-current-buffer (get-buffer-create magit-hook-output-buffer)
       (magit-hook-output-mode)
@@ -206,28 +229,84 @@ blank one on, such as the output of the steps that failed, stay as they are."
         (fold (plist-get (cdr magit-hook-output--manager) :fold)))
     (if fold (funcall fold rows) rows)))
 
+(defun magit-hook-output--band-p ()
+  "Whether the output shows as a band."
+  (and (eq magit-hook-output-display 'posframe)
+       (require 'posframe nil t)
+       (posframe-workable-p)))
+
+(defun magit-hook-output--background ()
+  "A light tint of the theme's `highlight' over the default background."
+  (let ((bg (color-name-to-rgb (face-background 'default nil t)))
+        (tint (color-name-to-rgb (face-background 'highlight nil t))))
+    (if (and bg tint)
+        (apply #'color-rgb-to-hex
+               (append (cl-mapcar (lambda (b c) (+ (* 0.93 b) (* 0.07 c))) bg tint) '(2)))
+      (face-background 'header-line nil t))))
+
+(defun magit-hook-output--poshandler (info)
+  ;; Top-anchored, so that a row stays put as rows are added or removed below it
+  (cons 0 (floor (* magit-hook-output-top (plist-get info :parent-frame-height)))))
+
+(defun magit-hook-output--title (width)
+  "A rule WIDTH columns wide with the name of the hooks at its center."
+  (let* ((title (format " %s hooks " (or (car magit-hook-output--manager) "commit")))
+         (left (/ (- width (string-width title)) 2))
+         (right (- width left (string-width title) 1)))
+    (concat (propertize (make-string (max 0 left) ?\u2500) 'face 'shadow)
+            title
+            (propertize (make-string (max 0 right) ?\u2500) 'face 'shadow))))
+
+(defun magit-hook-output--show-band (rows)
+  "Show ROWS as a band across the frame, under a titled rule and above a blank line.
+The rows are indented together, so that the widest so far is centered."
+  (let* ((max-rows (/ (frame-height) 2))
+         (rows (last (seq-remove #'string-blank-p rows) max-rows))
+         (width (frame-width)))
+    (when rows
+      (setq magit-hook-output--width (apply #'max magit-hook-output--width (mapcar #'string-width rows)))
+      (let ((indent (make-string (max 1 (/ (- width magit-hook-output--width) 2)) ?\s)))
+        (posframe-show magit-hook-output--band-buffer
+                       :string (concat (magit-hook-output--title width) "\n"
+                                       (mapconcat (lambda (row) (concat indent row)) rows "\n") "\n ")
+                       :poshandler #'magit-hook-output--poshandler
+                       :width width :min-width width
+                       :max-height (+ 2 max-rows)
+                       :background-color (magit-hook-output--background)
+                       :foreground-color (face-foreground 'default nil t)
+                       :lines-truncate t)))))
+
 (defun magit-hook-output--show ()
-  "Draw the rows into the output buffer, and display it."
+  "Draw the rows into the output buffer, and show them as a band or in a window."
   (when-let* ((buffer (get-buffer magit-hook-output-buffer)))
-    (with-current-buffer buffer
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert (mapconcat #'identity (magit-hook-output--render) "\n"))))
-    (when-let* ((window (display-buffer buffer magit-hook-output-display-action)))
-      (fit-window-to-buffer window (floor (* magit-hook-output-max-height (frame-height))))
-      (set-window-point window (with-current-buffer buffer (point-max))))))
+    (let ((rows (magit-hook-output--render)))
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert (mapconcat #'identity rows "\n"))))
+      (if (magit-hook-output--band-p)
+          (magit-hook-output--show-band rows)
+        (when-let* ((window (display-buffer buffer magit-hook-output-display-action)))
+          (fit-window-to-buffer window (floor (* magit-hook-output-max-height (frame-height))))
+          (set-window-point window (with-current-buffer buffer (point-max))))))))
 
 (defun magit-hook-output--exit (process _event)
   (when (and (memq (process-status process) '(exit signal))
              (process-get process 'magit-hook-output))
     (process-put process 'magit-hook-output nil)
     (magit-hook-output--show)
-    (when (zerop (process-exit-status process))
-      (magit-hook-output-hide))))
+    (cond ((zerop (process-exit-status process))
+           (magit-hook-output-hide))
+          ;; The band of a failed commit stays until the next key, and its output in the buffer
+          ((magit-hook-output--band-p)
+           (add-hook 'pre-command-hook #'magit-hook-output-hide)))))
 
 (defun magit-hook-output-hide ()
-  "Close the windows of the output buffer, which keeps the output."
+  "Hide the band and close the windows of the output buffer, which keeps the output."
   (interactive)
+  (remove-hook 'pre-command-hook #'magit-hook-output-hide)
+  (when (and (featurep 'posframe) (get-buffer magit-hook-output--band-buffer))
+    (posframe-hide magit-hook-output--band-buffer))
   (when-let* ((buffer (get-buffer magit-hook-output-buffer)))
     (dolist (window (get-buffer-window-list buffer nil t))
       (quit-window nil window))))

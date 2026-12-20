@@ -1,7 +1,9 @@
 * magit-hook-output.el
 
-Show the output of a commit's hooks, such as pre-commit's, in the buffer =*magit-hook-output*= while they run.  The
-window closes as the message buffer opens, and stays when the commit fails.
+Show the output of a commit's hooks, such as pre-commit's, while they run: in a band across the frame, a quarter of the
+way down, with [[https://github.com/tumashu/posframe][posframe]], or else in a window.  It closes as the message buffer
+opens, and stays when the commit fails, the band until the next key.  The output stays in the buffer
+=*magit-hook-output*=.
 
 The output is drawn as a terminal would, and the hook manager is detected from the repository's hook configuration.
 Through a pipe, [[https://github.com/jdx/hk][hk]] prints a line for each change of a step, which the buffer folds back

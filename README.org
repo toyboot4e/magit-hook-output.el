@@ -1,6 +1,6 @@
 * magit-hook-output.el
 
-Show the output of a commit's hooks, such as pre-commit's, while they run: in a band across the frame, a quarter of the
+Show the output of a commit's hooks, such as pre-commit's, while they run, in a band across the frame, a quarter of the
 way down, with [[https://github.com/tumashu/posframe][posframe]], or else in a window.  It closes as the message buffer
 opens, and stays when the commit fails, the band until the next key.  The output stays in the buffer
 =*magit-hook-output*=.
@@ -23,11 +23,12 @@ into a row for each step.
                 process)))
 #+end_src
 
-=:vc= needs Emacs 30; on Emacs 29, run =M-x package-vc-install= with the URL instead.
+=:vc= needs Emacs 30.  On Emacs 29, run =M-x package-vc-install= with the URL instead.
 
 ** Try it
 
-In a terminal, without touching your configuration, make a repository whose pre-commit hook takes a few seconds:
+In a terminal, without touching your configuration, make a repository whose pre-commit hook takes a few seconds, and
+open it.
 
 #+begin_src sh
 repo=$(mktemp -d) && git -C "$repo" init -q && touch "$repo/a" && git -C "$repo" add a &&
@@ -42,4 +43,4 @@ emacs -Q -nw --init-directory "$(mktemp -d)" --eval "(progn
   (magit-status \"$repo\"))"
 #+end_src
 
-Press =c c=: the hook's output shows at the bottom until the message buffer opens.
+Press =c c=, and the hook's output shows at the bottom until the message buffer opens.

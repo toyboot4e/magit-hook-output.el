@@ -1,4 +1,4 @@
-;;; magit-hook-output.el --- Show the output of commit hooks in a buffer -*- lexical-binding: t -*-
+;;; magit-hook-output.el --- Show the output of commit hooks while they run -*- lexical-binding: t -*-
 
 ;; Author: toyboot4e
 ;; SPDX-License-Identifier: CC0-1.0
@@ -10,15 +10,15 @@
 ;;; Commentary:
 
 ;; `magit-hook-output-watch' shows the output that the hooks of a running commit print, such as pre-commit's, while they
-;; run: in a band across the frame with posframe, or else in a window.  It closes as the message buffer opens, and stays
+;; run, in a band across the frame with posframe, or else in a window.  It closes as the message buffer opens, and stays
 ;; when the commit fails, the band until the next key.  The output stays in the buffer *magit-hook-output*.
 ;;
 ;; The output is drawn as a terminal would, so that a hook manager that redraws its progress in place on a terminal
-;; shows that way.  Through a pipe, which Magit may use, a hook manager prints a line for each change instead:
-;; `magit-hook-output-managers' tells which one runs from the repository's hook configuration, and folds its lines
-;; back into one row for each step.  It knows hk's.
+;; shows that way.  Through a pipe, which Magit may use, a hook manager prints a line for each change instead.
+;; `magit-hook-output-managers' tells which one runs from the repository's hook configuration, and folds its lines back
+;; into one row for each step.  It knows hk's.
 ;;
-;; Call it with the process of a commit, such as from an advice around `magit-run-git-with-editor':
+;; Call it with the process of a commit, such as from an advice around `magit-run-git-with-editor', as here.
 ;;
 ;;   (define-advice magit-run-git-with-editor (:filter-return (process) hooks)
 ;;     (when (processp process)
@@ -53,9 +53,9 @@ and the pre-commit script of the hooks directory."
 
 (defcustom magit-hook-output-display 'posframe
   "Where the output shows while the hooks run.
-`posframe' shows it as a band across the frame, `magit-hook-output-top' down, which needs the posframe package;
-without it, or with `window', it shows in a window, as `magit-hook-output-display-action' displays it.  Either way
-the output stays in the buffer `magit-hook-output-buffer'."
+`posframe' shows it as a band across the frame, `magit-hook-output-top' down, which needs the posframe package.
+Without it, or with `window', it shows in a window, as `magit-hook-output-display-action' displays it.  Either way the
+output stays in the buffer `magit-hook-output-buffer'."
   :type '(choice (const :tag "Band across the frame" posframe)
                  (const :tag "Window" window)))
 
@@ -91,7 +91,7 @@ the output stays in the buffer `magit-hook-output-buffer'."
 (defconst magit-hook-output--band-buffer " *magit-hook-output-band*")
 
 (defvar magit-hook-output--width 0
-  "The widest row of the band so far: the indent follows it, so that rows don't shift sideways.")
+  "The widest row of the band so far, which the indent follows, so that rows don't shift sideways.")
 
 (defvar magit-hook-output--rows nil
   "The rows the running commit's hooks have finished drawing, the last first.")
@@ -159,8 +159,8 @@ the output stays in the buffer `magit-hook-output-buffer'."
 
 (defun magit-hook-output--feed (string)
   "Draw STRING into the rows as a terminal would.
-A hook may redraw its progress in place: move the cursor up over its rows and erase each, then print them anew, all
-inside a synchronized update."
+A hook may redraw its progress in place.  It moves the cursor up over its rows and erases each, then prints them anew,
+all inside a synchronized update."
   (let* ((s (concat magit-hook-output--pending string))
          (end (or (string-match "\\(?:\e\\(?:\\[[?0-9;]*\\)?\\|\r\\)\\'" s) (length s)))
          (start 0))
@@ -187,7 +187,7 @@ inside a synchronized update."
 
 (defconst magit-hook-output--hk-row
   "\\`\\(?:\\(?1:[^[:ascii:]]\\) \\|  \\)\\(?2:[^[:space:]]+\\)\\(?: [-–] \\(?3:.*\\)\\)?\\'"
-  "A row of hk's progress through a pipe: a status or two spaces, the step, and a detail.")
+  "A row of hk's progress through a pipe, with a status or two spaces, the step, and a detail.")
 
 (defun magit-hook-output--hk-face (status)
   (pcase status
@@ -198,8 +198,8 @@ inside a synchronized update."
 
 (defun magit-hook-output-fold-hk (rows)
   "Fold ROWS, hk's output through a pipe, into a row for each step, as hk shows them on a terminal.
-Through a pipe, hk prints a row for each change of a step: its status (❯ ✔ ✗ ⚠), or a detail.  The rows from the first
-blank one on, such as the output of the steps that failed, stay as they are."
+Through a pipe, hk prints a row for each change of a step, with its status (❯ ✔ ✗ ⚠) or a detail.  The rows from the
+first blank one on, such as the output of the steps that failed, stay as they are."
   (let ((steps nil)                     ; (NAME STATUS DETAIL), the last first
         (rest rows))
     (while (and rest (string-match magit-hook-output--hk-row (car rest)))
@@ -221,7 +221,7 @@ blank one on, such as the output of the steps that failed, stay as they are."
             rest)))
 
 (defun magit-hook-output--render ()
-  "The rows to show: the output as a terminal shows it, folded for the hook manager."
+  "The rows to show, which are the output as a terminal shows it, folded for the hook manager."
   (let ((rows (mapcar (lambda (row) (let (ansi-color-context) (ansi-color-apply row)))
                       (reverse (if (string-empty-p magit-hook-output--line)
                                    magit-hook-output--rows

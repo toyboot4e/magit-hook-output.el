@@ -53,14 +53,14 @@ and the pre-commit script of the hooks directory."
 
 (defcustom magit-hook-output-display 'posframe
   "Where the output shows while the hooks run.
-`posframe' shows it as a band across the frame, `magit-hook-output-top' down, which needs the posframe package.
+`posframe' shows it as a band across the frame, around `magit-hook-output-center', which needs the posframe package.
 Without it, or with `window', it shows in a window, as `magit-hook-output-display-action' displays it.  Either way the
 output stays in the buffer `magit-hook-output-buffer'."
   :type '(choice (const :tag "Band across the frame" posframe)
                  (const :tag "Window" window)))
 
-(defcustom magit-hook-output-top 0.25
-  "How far down the frame the band starts, as a fraction of its height."
+(defcustom magit-hook-output-center 0.5
+  "Where the middle of the band is, as a fraction of the frame's height down from its top."
   :type 'number)
 
 (defcustom magit-hook-output-display-action
@@ -245,8 +245,9 @@ first blank one on, such as the output of the steps that failed, stay as they ar
       (face-background 'header-line nil t))))
 
 (defun magit-hook-output--poshandler (info)
-  ;; Top-anchored, so that a row stays put as rows are added or removed below it
-  (cons 0 (floor (* magit-hook-output-top (plist-get info :parent-frame-height)))))
+  "The position of the band of INFO, as posframe gives it, with its middle at `magit-hook-output-center'."
+  (cons 0 (max 0 (- (floor (* magit-hook-output-center (plist-get info :parent-frame-height)))
+                    (/ (plist-get info :posframe-height) 2)))))
 
 (defun magit-hook-output--title (width)
   "A rule WIDTH columns wide with the name of the hooks at its center."

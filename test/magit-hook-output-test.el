@@ -76,4 +76,9 @@
                                 "hk run pre-commit --from-hook")))
     (should (eq (car (magit-hook-output--detect)) 'hk))))
 
+(ert-deftest magit-hook-output-test-band-in-the-middle ()
+  "The band's middle is at the frame's middle, and its top never above the frame's."
+  (should (equal (magit-hook-output--poshandler '(:parent-frame-height 30 :posframe-height 6)) '(0 . 12)))
+  (should (equal (magit-hook-output--poshandler '(:parent-frame-height 10 :posframe-height 30)) '(0 . 0))))
+
 ;;; magit-hook-output-test.el ends here

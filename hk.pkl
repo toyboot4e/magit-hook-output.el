@@ -1,8 +1,9 @@
 amends "package://github.com/jdx/hk/releases/download/v2.0.1/hk@2.0.1#/Config.pkl"
 import "package://github.com/jdx/hk/releases/download/v2.0.1/hk@2.0.1#/Builtins.pkl"
 
-// The dependencies come from the Emacs bundle that dotfiles builds with Nix, else from package.el
-local emacs = #"emacs -Q --batch --eval '(let ((bundle (expand-file-name "emacs/toy-bundle/autoloads.el" (or (getenv "XDG_DATA_HOME") "~/.local/share")))) (if (file-exists-p bundle) (load bundle nil t) (package-initialize)))'"#
+// The dev shell's HK_EMACS has the dependencies; else they come from the Emacs bundle that dotfiles builds with Nix, or
+// from package.el
+local emacs = #"${HK_EMACS:-emacs} -Q --batch --eval '(unless (getenv "HK_EMACS") (let ((bundle (expand-file-name "emacs/toy-bundle/autoloads.el" (or (getenv "XDG_DATA_HOME") "~/.local/share")))) (if (file-exists-p bundle) (load bundle nil t) (package-initialize))))'"#
 
 local lint = new Mapping<String, Step> {
   ["byte_compile"] {
@@ -16,7 +17,7 @@ local lint = new Mapping<String, Step> {
     exclude = ".dir-locals.el"
     check = #"""
       for f in {{ files }}; do
-        out=$(emacs -Q --batch --eval "(require 'checkdoc)" \
+        out=$("${HK_EMACS:-emacs}" -Q --batch --eval "(require 'checkdoc)" \
           --eval '(setq checkdoc-force-docstrings-flag nil sentence-end-double-space nil)' \
           --eval "(checkdoc-file \"$f\")" 2>&1 | { grep -v '^Warning (emacs): $' || true; })
         if [ -n "$out" ]; then echo "$out"; exit 1; fi

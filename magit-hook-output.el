@@ -10,8 +10,9 @@
 ;;; Commentary:
 
 ;; `magit-hook-output-watch' shows the output that the hooks of a running commit print, such as pre-commit's, while they
-;; run, in a band across the frame with posframe, or else in a window.  It closes as the message buffer opens, and stays
-;; when the commit fails, the band until the next key.  The output stays in the buffer *magit-hook-output*.
+;; run, in a band across the middle of the frame, with posframe, or else across the window there.  It closes as the
+;; message buffer opens, and stays when the commit fails until the next key.  The output stays in the buffer
+;; *magit-hook-output*.
 ;;
 ;; The output is drawn as a terminal would, so that a hook manager that redraws its progress in place on a terminal
 ;; shows that way.  Through a pipe, which Magit may use, a hook manager prints a line for each change instead.
@@ -53,9 +54,9 @@ and the pre-commit script of the hooks directory."
 
 (defcustom magit-hook-output-display 'posframe
   "Where the output shows while the hooks run.
-`posframe' shows it as a band across the frame, around `magit-hook-output-center', which needs the posframe package.
-Without it, or with `window', it shows in a window, as `magit-hook-output-display-action' displays it.  Either way the
-output stays in the buffer `magit-hook-output-buffer'."
+`posframe' shows it as a band across the frame, around `magit-hook-output-center', with the posframe package.  Without
+it, as on a terminal, the band goes across the window there, over its text.  `window' shows it in a window, as
+`magit-hook-output-display-action' displays it.  Either way the output stays in the buffer `magit-hook-output-buffer'."
   :type '(choice (const :tag "Band across the frame" posframe)
                  (const :tag "Window" window)))
 
@@ -89,6 +90,9 @@ output stays in the buffer `magit-hook-output-buffer'."
 (defconst magit-hook-output-buffer "*magit-hook-output*")
 
 (defconst magit-hook-output--band-buffer " *magit-hook-output-band*")
+
+(defvar magit-hook-output--overlay nil
+  "The overlay that shows the band in a window, where posframe cannot.")
 
 (defvar magit-hook-output--width 0
   "The widest row of the band so far, which the indent follows, so that rows don't shift sideways.")
@@ -381,8 +385,11 @@ first blank one on, such as the output of the steps that failed, stay as they ar
 
 (defun magit-hook-output--band-p ()
   "Whether the output shows as a band."
-  (and (eq magit-hook-output-display 'posframe)
-       (require 'posframe nil t)
+  (eq magit-hook-output-display 'posframe))
+
+(defun magit-hook-output--posframe-p ()
+  "Whether posframe can show the band."
+  (and (require 'posframe nil t)
        (posframe-workable-p)))
 
 (defun magit-hook-output--background ()
@@ -409,24 +416,55 @@ first blank one on, such as the output of the steps that failed, stay as they ar
             title
             (propertize (make-string (max 0 right) ?\u2500) 'face 'shadow))))
 
-(defun magit-hook-output--show-band (rows)
-  "Show ROWS as a band across the frame, under a titled rule and above a blank line.
+(defun magit-hook-output--band (rows width)
+  "The text of the band of ROWS, WIDTH columns wide, under a titled rule and above a blank line, or nil without rows.
 The rows are indented together, so that the widest so far is centered."
-  (let* ((max-rows (/ (frame-height) 2))
-         (rows (last (seq-remove #'string-blank-p rows) max-rows))
-         (width (frame-width)))
-    (when rows
-      (setq magit-hook-output--width (apply #'max magit-hook-output--width (mapcar #'string-width rows)))
-      (let ((indent (make-string (max 1 (/ (- width magit-hook-output--width) 2)) ?\s)))
+  (when-let* ((rows (last (seq-remove #'string-blank-p rows) (/ (frame-height) 2))))
+    (setq magit-hook-output--width (apply #'max magit-hook-output--width (mapcar #'string-width rows)))
+    (let ((indent (make-string (max 1 (/ (- width magit-hook-output--width) 2)) ?\s)))
+      (concat (magit-hook-output--title width) "\n"
+              (mapconcat (lambda (row) (concat indent row)) rows "\n") "\n "))))
+
+(defun magit-hook-output--show-band (rows)
+  "Show ROWS as a band across the middle of the frame, with posframe or else over the window there."
+  (if (magit-hook-output--posframe-p)
+      (when-let* ((band (magit-hook-output--band rows (frame-width))))
         (posframe-show magit-hook-output--band-buffer
-                       :string (concat (magit-hook-output--title width) "\n"
-                                       (mapconcat (lambda (row) (concat indent row)) rows "\n") "\n ")
+                       :string band
                        :poshandler #'magit-hook-output--poshandler
-                       :width width :min-width width
-                       :max-height (+ 2 max-rows)
+                       :width (frame-width) :min-width (frame-width)
+                       :max-height (+ 2 (/ (frame-height) 2))
                        :background-color (magit-hook-output--background)
                        :foreground-color (face-foreground 'default nil t)
-                       :lines-truncate t)))))
+                       :lines-truncate t))
+    (magit-hook-output--show-overlay rows)))
+
+(defun magit-hook-output--show-overlay (rows)
+  "Show ROWS as a band over the text of the window at the middle of the frame, around `magit-hook-output-center'."
+  (when-let* ((window (window-at 0 (floor (* magit-hook-output-center (frame-height)))))
+              (band (magit-hook-output--band rows (window-body-width window))))
+    (with-selected-window window
+      (let* ((height (1+ (cl-count ?\n band)))
+             ;; The band's first line in the window, with its middle at the frame's
+             (target (max 0 (min (- (window-body-height) height)
+                                 (- (floor (* magit-hook-output-center (frame-height)))
+                                    (nth 1 (window-edges)) (/ height 2)))))
+             (pos nil)
+             (short 0))
+        (save-excursion
+          (goto-char (window-start))
+          (setq short (forward-line target))
+          ;; A buffer shorter than the window ends above the band, which blank lines then reach
+          (unless (bolp) (setq short (1+ short)))
+          (setq pos (point)))
+        (let ((text (concat band "\n")))
+          (add-face-text-property 0 (length text) `(:background ,(magit-hook-output--background) :extend t) t text)
+          (unless magit-hook-output--overlay
+            (setq magit-hook-output--overlay (make-overlay pos pos)))
+          (move-overlay magit-hook-output--overlay pos pos (window-buffer window))
+          (overlay-put magit-hook-output--overlay 'window window)
+          (overlay-put magit-hook-output--overlay 'before-string
+                       (concat (make-string short ?\n) text)))))))
 
 (defun magit-hook-output--draw ()
   "Draw the rows into the output buffer, and return them."
@@ -467,6 +505,9 @@ The rows are indented together, so that the widest so far is centered."
   (remove-hook 'pre-command-hook #'magit-hook-output-hide)
   (when (and (featurep 'posframe) (get-buffer magit-hook-output--band-buffer))
     (posframe-hide magit-hook-output--band-buffer))
+  (when magit-hook-output--overlay
+    (delete-overlay magit-hook-output--overlay)
+    (setq magit-hook-output--overlay nil))
   (when-let* ((buffer (get-buffer magit-hook-output-buffer)))
     (dolist (window (get-buffer-window-list buffer nil t))
       (quit-window nil window))))

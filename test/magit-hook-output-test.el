@@ -157,4 +157,24 @@
                 (should (equal (magit-hook-output-test--rows) '("check 1" "check 2"))))
             (delete-process process)))))))
 
+(ert-deftest magit-hook-output-test-band-without-posframe ()
+  "Without posframe, as on a terminal, the band goes over the window at the frame's middle, and hiding removes it."
+  (cl-letf (((symbol-function 'magit-hook-output--posframe-p) #'ignore))
+    (let ((magit-hook-output--width 0)
+          (magit-hook-output-center 0.5))
+      (with-temp-buffer
+        (insert "line1\nline2\nline3")
+        (set-window-buffer (selected-window) (current-buffer))
+        (set-window-start (selected-window) (point-min))
+        (magit-hook-output--show-band '("check 1" "check 2"))
+        (let* ((band (overlay-get magit-hook-output--overlay 'before-string))
+               (lines (split-string band "\n"))
+               (row (seq-position lines "check 1" (lambda (line row) (string-search row line))))
+               ;; The rows that the buffer's text takes above the band, the first of them unfinished
+               (top (+ 2 row)))
+          (should (eq (overlay-get magit-hook-output--overlay 'window) (selected-window)))
+          (should (<= (abs (- top (/ (frame-height) 2))) 2)))
+        (magit-hook-output-hide)
+        (should-not magit-hook-output--overlay)))))
+
 ;;; magit-hook-output-test.el ends here

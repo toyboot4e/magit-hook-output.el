@@ -9,6 +9,8 @@ The output is drawn as a terminal would, and the hook manager is detected from t
 Through a pipe, [[https://github.com/jdx/hk][hk]] prints a line for each change of a step, which the buffer folds back
 into a row for each step.
 
+#+html: <img width="785" height="422" alt="A commit hook's output in a band across the middle of the commit's window" src="https://github.com/user-attachments/assets/f7b8fb53-f009-4a46-8f0a-d73066f62459" />
+
 ** Install
 
 #+begin_src emacs-lisp

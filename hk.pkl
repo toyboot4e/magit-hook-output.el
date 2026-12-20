@@ -1,20 +1,20 @@
 amends "package://github.com/jdx/hk/releases/download/v2.0.1/hk@2.0.1#/Config.pkl"
 import "package://github.com/jdx/hk/releases/download/v2.0.1/hk@2.0.1#/Builtins.pkl"
 
-// The dev shell's HK_EMACS has the dependencies; else they come from the Emacs bundle that dotfiles builds with Nix, or
+// The dev shell's HK_EMACS has the dependencies, else they come from the Emacs bundle that dotfiles builds with Nix, or
 // from package.el
 local emacs = #"${HK_EMACS:-emacs} -Q --batch --eval '(unless (getenv "HK_EMACS") (let ((bundle (expand-file-name "emacs/toy-bundle/autoloads.el" (or (getenv "XDG_DATA_HOME") "~/.local/share")))) (if (file-exists-p bundle) (load bundle nil t) (package-initialize))))'"#
 
-local lint = new Mapping<String, Step> {
+local checks = new Mapping<String, Step> {
   ["byte_compile"] {
     glob = "*.el"
-    exclude = ".dir-locals.el"
+    exclude = List(".dir-locals.el", "test/**")
     check = "\(emacs) --eval '(setq byte-compile-error-on-warn t byte-compile-docstring-max-column 120)' -f batch-byte-compile {{ files }}"
   }
-  // checkdoc only prints its findings, so any output fails the step; grep fails when it finds no line
+  // checkdoc only prints its findings, so any output fails the step, and grep fails when it finds no line
   ["checkdoc"] {
     glob = "*.el"
-    exclude = ".dir-locals.el"
+    exclude = List(".dir-locals.el", "test/**")
     check = #"""
       for f in {{ files }}; do
         out=$("${HK_EMACS:-emacs}" -Q --batch --eval "(require 'checkdoc)" \
@@ -24,14 +24,20 @@ local lint = new Mapping<String, Step> {
       done
       """#
   }
+  // All the tests, whichever file changed, on the sources, as the byte code may be older
+  ["ert"] {
+    glob = List("*.el", "test/*.el")
+    exclude = ".dir-locals.el"
+    check = "\(emacs) -L . --eval '(setq load-prefer-newer t)' --eval '(mapc (function load) (file-expand-wildcards \"test/*-test.el\"))' -f ert-run-tests-batch-and-exit"
+  }
 }
 
 hooks {
   ["pre-commit"] {
-    steps = lint
+    steps = checks
   }
   ["check"] {
-    steps = lint
+    steps = checks
   }
   ["commit-msg"] {
     steps {

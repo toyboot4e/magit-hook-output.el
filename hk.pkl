@@ -1,5 +1,5 @@
-amends "package://github.com/jdx/hk/releases/download/v2.0.1/hk@2.0.1#/Config.pkl"
-import "package://github.com/jdx/hk/releases/download/v2.0.1/hk@2.0.1#/Builtins.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
 
 // The dev shell's HK_EMACS has the dependencies, else they come from the Emacs bundle that dotfiles builds with Nix, or
 // from package.el

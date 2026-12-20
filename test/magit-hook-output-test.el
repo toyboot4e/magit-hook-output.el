@@ -73,14 +73,21 @@
         (process-environment (append '("GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_NOSYSTEM=1") process-environment)))
     (should (eq 0 (call-process "git" nil nil nil "init" "-q")))
     (should-not (magit-hook-output--detect))
+    ;; A hook of another event is not the commit's
+    (should (eq 0 (call-process "git" nil nil nil "config" "hook.hk-pre-push.command" "hk run pre-push --from-hook")))
+    (should (eq 0 (call-process "git" nil nil nil "config" "hook.hk-pre-push.event" "pre-push")))
+    (should-not (magit-hook-output--detect))
     (should (eq 0 (call-process "git" nil nil nil "config" "hook.hk-pre-commit.command"
                                 "hk run pre-commit --from-hook")))
+    (should (eq 0 (call-process "git" nil nil nil "config" "hook.hk-pre-commit.event" "pre-commit")))
     (should (eq (car (magit-hook-output--detect)) 'hk))))
 
 (ert-deftest magit-hook-output-test-band-in-the-middle ()
   "The band's middle is at the frame's middle, and its top never above the frame's."
   (should (equal (magit-hook-output--poshandler '(:parent-frame-height 30 :posframe-height 6)) '(0 . 12)))
-  (should (equal (magit-hook-output--poshandler '(:parent-frame-height 10 :posframe-height 30)) '(0 . 0))))
+  (should (equal (magit-hook-output--poshandler '(:parent-frame-height 10 :posframe-height 30)) '(0 . 0)))
+  (let ((magit-hook-output-center 0.9))
+    (should (equal (magit-hook-output--poshandler '(:parent-frame-height 1000 :posframe-height 520)) '(0 . 480)))))
 
 (ert-deftest magit-hook-output-test-terminal ()
   "Erasing, carriage returns, and moving the cursor work as on a terminal."
@@ -90,7 +97,14 @@
                   ("ab\e[6Gx\n" "ab   x")
                   ("abcdef\e[3D\e[1K\n" "    ef")
                   ("one\ntwo\nthree\e[2A\e[J\n" "one")
-                  ("a\e[2Cb\e[1Dc\n" "a  c")))
+                  ("a\e[2Cb\e[1Dc\n" "a  c")
+                  ("one\ntwo\nthree\e[A\e[1J\n" "" "      " "three")
+                  ("ab\bX\n" "aX")
+                  ("old\n\e[H\e[2Jnew\n" "new")
+                  ("abc\e7\rX\e8Y\n" "XbcY")
+                  ("\e(Bplain \e]8;;https://example.com\e\\link\e]8;;\e\\\n" "plain link")
+                  ("\u65e5\u672c\rab\n" "ab\u672c")
+                  ("\u65e5\u672c\e[5Gx\n" "\u65e5\u672cx")))
     (magit-hook-output-test--fresh
       (magit-hook-output--feed (car case))
       (should (equal (magit-hook-output-test--rows) (cdr case))))))
@@ -102,5 +116,45 @@
     (let ((row (car (magit-hook-output--render))))
       (should (equal (substring-no-properties row) "Red plain"))
       (should (get-text-property 1 'face row)))))
+
+(defun magit-hook-output-test--red (string)
+  "The characters of the rendered STRING that show in red, as a string with the others as dots."
+  (magit-hook-output-test--fresh
+    (let ((magit-hook-output--pen ""))
+      (magit-hook-output--feed string)
+      (mapconcat (lambda (row)
+                   (apply #'string (seq-map-indexed
+                                    (lambda (char i)
+                                      (let ((face (get-text-property i 'face row)))
+                                        (if (and face (string-search "red" (format "%S" face))) char ?.)))
+                                    row)))
+                 (magit-hook-output--render) "\n"))))
+
+(ert-deftest magit-hook-output-test-pen ()
+  "Text takes the colors in effect when it is written, as on a terminal, whatever is written over or erased."
+  (dolist (case '(("ab\e[31mcd\e[0m\rXY\n" "..cd")
+                  ("\e[31mred\e[0m plain\rXXXXX\n" ".........")
+                  ("\e[31mabcdef\e[3D\e[1K\e[0m\n" "....ef")
+                  ("\e[31mline1\nline2\e[0m\n" "line1\nline2")
+                  ("\e[31mfoo\e[2K\rbar\e[0m\n" "bar")
+                  ("abc\r\e[31m\n" "...")))
+    (should (equal (magit-hook-output-test--red (car case)) (cadr case)))))
+
+(ert-deftest magit-hook-output-test-editor-line ()
+  "The output before the sleeping editor's line stays, and the line ends the watch even when it comes split."
+  (cl-letf (((symbol-function 'magit-hook-output-hide) #'ignore)
+            ((symbol-function 'magit-hook-output--show) #'ignore))
+    (dolist (chunks '(("check 1\ncheck 2\nWITH-EDITOR: 1 OPEN /tmp/x IN /tmp\n")
+                      ("check 1\ncheck 2\nWITH-EDI" "TOR: 1 OPEN /tmp/x IN /tmp\n")))
+      (magit-hook-output-test--fresh
+        (let ((process (start-process "magit-hook-output-test" nil "cat")))
+          (unwind-protect
+              (progn
+                (process-put process 'magit-hook-output t)
+                (dolist (chunk chunks)
+                  (magit-hook-output--output process chunk))
+                (should-not (process-get process 'magit-hook-output))
+                (should (equal (magit-hook-output-test--rows) '("check 1" "check 2"))))
+            (delete-process process)))))))
 
 ;;; magit-hook-output-test.el ends here

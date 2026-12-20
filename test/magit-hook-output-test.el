@@ -8,8 +8,9 @@
 (defmacro magit-hook-output-test--fresh (&rest body)
   "Run BODY with no rows drawn yet."
   (declare (indent 0))
-  `(let ((magit-hook-output--rows nil)
-         (magit-hook-output--line "")
+  `(let ((magit-hook-output--screen nil)
+         (magit-hook-output--row 0)
+         (magit-hook-output--column 0)
          (magit-hook-output--pending "")
          (magit-hook-output--sync nil)
          (magit-hook-output--manager nil))
@@ -80,5 +81,26 @@
   "The band's middle is at the frame's middle, and its top never above the frame's."
   (should (equal (magit-hook-output--poshandler '(:parent-frame-height 30 :posframe-height 6)) '(0 . 12)))
   (should (equal (magit-hook-output--poshandler '(:parent-frame-height 10 :posframe-height 30)) '(0 . 0))))
+
+(ert-deftest magit-hook-output-test-terminal ()
+  "Erasing, carriage returns, and moving the cursor work as on a terminal."
+  (dolist (case '(("Progress 30%\rProgress 60%\e[K\n" "Progress 60%")
+                  ("abc\rX\n" "Xbc")
+                  ("a\nb\nc\n\e[2A\rB\e[2B\r" "a" "B" "c")
+                  ("ab\e[6Gx\n" "ab   x")
+                  ("abcdef\e[3D\e[1K\n" "    ef")
+                  ("one\ntwo\nthree\e[2A\e[J\n" "one")
+                  ("a\e[2Cb\e[1Dc\n" "a  c")))
+    (magit-hook-output-test--fresh
+      (magit-hook-output--feed (car case))
+      (should (equal (magit-hook-output-test--rows) (cdr case))))))
+
+(ert-deftest magit-hook-output-test-colors ()
+  "Colors show as faces, which the band's buffer shows without font-lock, and take no column."
+  (magit-hook-output-test--fresh
+    (magit-hook-output--feed "\e[31mred\e[0m plain\rR\n")
+    (let ((row (car (magit-hook-output--render))))
+      (should (equal (substring-no-properties row) "Red plain"))
+      (should (get-text-property 1 'face row)))))
 
 ;;; magit-hook-output-test.el ends here

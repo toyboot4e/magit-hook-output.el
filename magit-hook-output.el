@@ -93,11 +93,14 @@ output stays in the buffer `magit-hook-output-buffer'."
 (defvar magit-hook-output--width 0
   "The widest row of the band so far, which the indent follows, so that rows don't shift sideways.")
 
-(defvar magit-hook-output--rows nil
-  "The rows the running commit's hooks have finished drawing, the last first.")
+(defvar magit-hook-output--screen nil
+  "The rows that the running commit's hooks drew, as a terminal shows them, from the top, with their SGR codes.")
 
-(defvar magit-hook-output--line ""
-  "The row the hooks are drawing.")
+(defvar magit-hook-output--row 0
+  "The row of the cursor in `magit-hook-output--screen'.")
+
+(defvar magit-hook-output--column 0
+  "The column of the cursor in its row.")
 
 (defvar magit-hook-output--pending ""
   "The start of a control sequence or CRLF that the next output completes.")
@@ -135,8 +138,8 @@ output stays in the buffer `magit-hook-output-buffer'."
 (defun magit-hook-output-watch (process)
   "Show the output of PROCESS, a commit, in a buffer until its message buffer opens."
   (process-put process 'magit-hook-output t)
-  (setq magit-hook-output--rows nil magit-hook-output--line "" magit-hook-output--pending ""
-        magit-hook-output--sync nil magit-hook-output--width 0
+  (setq magit-hook-output--screen nil magit-hook-output--row 0 magit-hook-output--column 0
+        magit-hook-output--pending "" magit-hook-output--sync nil magit-hook-output--width 0
         magit-hook-output--manager (magit-hook-output--detect))
   (let ((dir default-directory))
     (with-current-buffer (get-buffer-create magit-hook-output-buffer)
@@ -157,33 +160,101 @@ output stays in the buffer `magit-hook-output-buffer'."
       (unless magit-hook-output--sync
         (magit-hook-output--show)))))
 
+(defconst magit-hook-output--sgr "\e\\[[0-9;]*m"
+  "An SGR code, which sets colors and takes no column.")
+
+(defun magit-hook-output--index (row column)
+  "The index in ROW of COLUMN, past the SGR codes before it, and ROW padded with spaces to reach it, as a cons."
+  (let ((i 0) (c 0))
+    (while (and (< i (length row))
+                (or (< c column) (eq (string-match magit-hook-output--sgr row i) i)))
+      (if (eq (string-match magit-hook-output--sgr row i) i)
+          (setq i (match-end 0))
+        (setq i (1+ i) c (1+ c))))
+    (if (< c column)
+        (cons (concat row (make-string (- column c) ?\s)) (+ (length row) (- column c)))
+      (cons row i))))
+
+(defun magit-hook-output--current ()
+  "The row of the cursor, made if the screen has fewer rows."
+  (while (<= (length magit-hook-output--screen) magit-hook-output--row)
+    (setq magit-hook-output--screen (append magit-hook-output--screen (list ""))))
+  (nth magit-hook-output--row magit-hook-output--screen))
+
+(defun magit-hook-output--set-current (row)
+  (setf (nth magit-hook-output--row magit-hook-output--screen) row))
+
+(defun magit-hook-output--write (text)
+  "Write TEXT, which has no control character, at the cursor, over what is there."
+  (unless (string-empty-p text)
+    (pcase-let* ((`(,row . ,from) (magit-hook-output--index (magit-hook-output--current) magit-hook-output--column))
+                 (`(,_ . ,to) (magit-hook-output--index row (+ magit-hook-output--column (length text)))))
+      (magit-hook-output--set-current (concat (substring row 0 from) text (substring row (min to (length row)))))
+      (setq magit-hook-output--column (+ magit-hook-output--column (length text))))))
+
+(defun magit-hook-output--control (seq param final)
+  "Act on the control sequence SEQ, of PARAM and FINAL, or on a line feed or a carriage return as SEQ."
+  (let ((n (max 1 (string-to-number (or param "")))))
+    (pcase (or final seq)
+      ("\n" (setq magit-hook-output--row (1+ magit-hook-output--row) magit-hook-output--column 0)
+            (magit-hook-output--current))
+      ("\r" (setq magit-hook-output--column 0))
+      ("m" (let* ((row (magit-hook-output--current))
+                  (at (min (cdr (magit-hook-output--index row magit-hook-output--column)) (length row))))
+             (magit-hook-output--set-current (concat (substring row 0 at) seq (substring row at)))))
+      ("A" (setq magit-hook-output--row (max 0 (- magit-hook-output--row n))))
+      ("B" (setq magit-hook-output--row (+ magit-hook-output--row n)))
+      ("C" (setq magit-hook-output--column (+ magit-hook-output--column n)))
+      ("D" (setq magit-hook-output--column (max 0 (- magit-hook-output--column n))))
+      ("G" (setq magit-hook-output--column (1- n)))
+      ;; Erasing past the end of a row leaves it as it is
+      ("K" (let* ((row (magit-hook-output--current))
+                  (at (min (cdr (magit-hook-output--index row magit-hook-output--column)) (length row))))
+             (magit-hook-output--set-current
+              (pcase param
+                ("2" "")
+                ;; Up to the cursor, its own column too
+                ("1" (concat (make-string (1+ magit-hook-output--column) ?\s)
+                             (substring row (min (length row)
+                                                 (cdr (magit-hook-output--index row (1+ magit-hook-output--column)))))))
+                (_ (substring row 0 at))))))
+      ("J" (if (equal param "2")
+               (setq magit-hook-output--screen (make-list (length magit-hook-output--screen) ""))
+             (magit-hook-output--control "\e[K" nil "K")
+             (setq magit-hook-output--screen (seq-take magit-hook-output--screen (1+ magit-hook-output--row)))))
+      ((or "h" "l") (when (equal param "?2026")
+                      (setq magit-hook-output--sync (equal final "h")))))))
+
 (defun magit-hook-output--feed (string)
-  "Draw STRING into the rows as a terminal would.
-A hook may redraw its progress in place.  It moves the cursor up over its rows and erases each, then prints them anew,
-all inside a synchronized update."
+  "Draw STRING into the screen as a terminal would.
+A hook may redraw its progress in place, as by moving the cursor up over its rows and erasing each, then printing them
+anew, inside a synchronized update that shows only once it ends."
   (let* ((s (concat magit-hook-output--pending string))
-         (end (or (string-match "\\(?:\e\\(?:\\[[?0-9;]*\\)?\\|\r\\)\\'" s) (length s)))
+         (end (or (string-match "\e\\(?:\\[[?0-9;]*\\)?\\'" s) (length s)))
          (start 0))
     (setq magit-hook-output--pending (substring s end)
           s (substring s 0 end))
-    (while (string-match "\e\\[\\([?0-9;]*\\)\\([@-~]\\)\\|\r?\n\\|\r" s start)
+    (while (string-match "\e\\[\\([?0-9;]*\\)\\([@-~]\\)\\|\n\\|\r" s start)
       (let ((text (substring s start (match-beginning 0)))
             (seq (match-string 0 s))
             (param (match-string 1 s))
             (final (match-string 2 s)))
-        (setq magit-hook-output--line (concat magit-hook-output--line text)
-              start (match-end 0))
-        (pcase final
-          ('nil (unless (equal seq "\r")
-                  (push magit-hook-output--line magit-hook-output--rows))
-                (setq magit-hook-output--line ""))
-          ("m" (setq magit-hook-output--line (concat magit-hook-output--line seq)))
-          ("A" (dotimes (_ (max 1 (string-to-number param)))
-                 (setq magit-hook-output--line (or (pop magit-hook-output--rows) ""))))
-          ("K" (setq magit-hook-output--line ""))
-          ((or "h" "l") (when (equal param "?2026")
-                          (setq magit-hook-output--sync (equal final "h")))))))
-    (setq magit-hook-output--line (concat magit-hook-output--line (substring s start)))))
+        (setq start (match-end 0))
+        (magit-hook-output--write text)
+        (magit-hook-output--control seq param final)))
+    (magit-hook-output--write (substring s start))))
+
+(defun magit-hook-output--colors (row)
+  "ROW with its SGR codes turned into faces, as a `face' property, which a buffer without font-lock shows too."
+  (let ((row (let (ansi-color-context) (ansi-color-apply row)))
+        (pos 0))
+    (while (< pos (length row))
+      (let ((next (next-single-property-change pos 'font-lock-face row (length row)))
+            (face (get-text-property pos 'font-lock-face row)))
+        (when face
+          (put-text-property pos next 'face face row))
+        (setq pos next)))
+    row))
 
 (defconst magit-hook-output--hk-row
   "\\`\\(?:\\(?1:[^[:ascii:]]\\) \\|  \\)\\(?2:[^[:space:]]+\\)\\(?: [-–] \\(?3:.*\\)\\)?\\'"
@@ -222,10 +293,12 @@ first blank one on, such as the output of the steps that failed, stay as they ar
 
 (defun magit-hook-output--render ()
   "The rows to show, which are the output as a terminal shows it, folded for the hook manager."
-  (let ((rows (mapcar (lambda (row) (let (ansi-color-context) (ansi-color-apply row)))
-                      (reverse (if (string-empty-p magit-hook-output--line)
-                                   magit-hook-output--rows
-                                 (cons magit-hook-output--line magit-hook-output--rows)))))
+  (let ((rows (mapcar #'magit-hook-output--colors
+                      ;; A final line feed leaves an empty row, which a terminal shows as nothing
+                      (let ((screen (reverse magit-hook-output--screen)))
+                        (while (and screen (string-empty-p (car screen)))
+                          (pop screen))
+                        (reverse screen))))
         (fold (plist-get (cdr magit-hook-output--manager) :fold)))
     (if fold (funcall fold rows) rows)))
 
